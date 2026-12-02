@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: |cffd4a85aXius|r |cffc48cffSpell Ranks|r
+## Notes: Review outdated action-bar ranks from Xius Core. Type /xspell
+## Author: Xius
+## Version: 1.1.2
+## LoadSavedVariablesFirst: 1
+## SavedVariablesPerCharacter: XiusSpellUpgradeDB
+## OptionalDeps: XiusCore
+## X-Part-Of: XiusCore
+## Group: XiusCore
+## Category: User Interface
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## AllowLoadGameType: forever, camelot
+
+Config.lua
+Ranks.lua
+Scanner.lua
+Core.lua
+Window.lua
+Settings.lua
+
