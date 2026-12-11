@@ -1,0 +1,6 @@
+package-as: XiusSpellUpgrade
+
+ignore:
+  - .github
+  - .gitignore
+  - "*.zip"
