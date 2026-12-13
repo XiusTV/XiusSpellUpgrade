@@ -17,7 +17,7 @@ local InCombatLockdown = InCombatLockdown
 
 NS.ADDON = ADDON or "XiusSpellUpgrade"
 NS.TITLE = "Xius Spell Ranks"
-NS.VERSION = "1.1.2"
+NS.VERSION = "1.1.3"
 NS.ICON = "Interface\\Icons\\INV_Misc_Book_09"
 
 local function Secrets()
@@ -52,6 +52,12 @@ function NS.IsSecret(value)
                 return true
             end
         elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
+            return true
+        end
+    end
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret then
             return true
         end
     end
@@ -109,7 +115,7 @@ if not CoreReady() then
     waiter:SetScript("OnEvent", function(self)
         self:UnregisterAllEvents()
         if DEFAULT_CHAT_FRAME then
-            DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Xius Spell Ranks:|r Enable Xius Core, then reload, to use this addon.")
+            DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Spell Ranks]|r Enable Xius Core, then reload, to use this addon.")
         end
     end)
     return
@@ -128,7 +134,7 @@ NS.DEFAULTS = {
 
 function NS.Print(message)
     if DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Xius Spell Ranks:|r " .. tostring(message))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Spell Ranks]|r " .. tostring(message))
     end
 end
 

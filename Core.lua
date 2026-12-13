@@ -60,6 +60,8 @@ U.selectedRowsBuf = U.selectedRowsBuf or {}
 U.castUnitList = U.castUnitList or {}
 U.pendingUpgradeList = U.pendingUpgradeList or {}
 U.pendingUpgradePool = U.pendingUpgradePool or {}
+U.nextUpgradeList = U.nextUpgradeList or {}
+U.nextUpgradePool = U.nextUpgradePool or {}
 U.attemptedBuf = U.attemptedBuf or {}
 U.attemptPool = U.attemptPool or {}
 U.protectSeen = U.protectSeen or {}
@@ -69,6 +71,7 @@ U.cast = U.cast or { unit = nil, spellID = nil, at = 0 }
 U.barEventsActive = false
 U.rosterEventActive = false
 U.specWatch = false
+U.spellWatch = false
 
 do
     local raid = U.RAID_UNITS
@@ -93,6 +96,20 @@ local function EnsureServices()
     end
     if NS.combat == nil then
         NS.combat = core:UseService("CombatGate") or false
+    end
+    if NS.spellCache == nil then
+        NS.spellCache = core:UseService("SpellCache") or false
+        if NS.spellCache and core.RegisterCallback and not U.spellWatch then
+            U.spellWatch = true
+            core:RegisterCallback("XIUS_SPELLS_UPDATED", NS, function()
+                if NS.db and NS.db.enabled == false then
+                    return
+                end
+                NS.highestDirty = true
+                NS.barsDirty = true
+                NS.QueueScan(0.1)
+            end)
+        end
     end
     if NS.spec == nil then
         NS.spec = core:UseService("SpecTracker") or false
@@ -191,22 +208,58 @@ local function CursorHasSpell()
     return ok and PlainString(cursorType) == "spell"
 end
 
+local function SlotSpellID(slot)
+    local ok, rawType, rawID = pcall(GetActionInfo, slot)
+    local actionType = ok and PlainString(rawType) or nil
+    local actionID = ok and PlainNumber(rawID) or nil
+    if actionType == "spell" and actionID then
+        return actionID
+    end
+    if C_ActionBar and C_ActionBar.GetSpell then
+        local okSpell, spellID = pcall(C_ActionBar.GetSpell, slot)
+        spellID = okSpell and PlainNumber(spellID) or nil
+        if spellID then
+            return spellID
+        end
+    end
+    return nil
+end
+
+local function SlotIsDesired(slot, row, baseID)
+    local actionID = SlotSpellID(slot)
+    if not actionID then
+        return false
+    end
+    return actionID == row.maxID
+        or (baseID and actionID == baseID)
+        or (row.maxActionID and actionID == row.maxActionID)
+end
+
 local function PickupRank(spellID, hintIndex)
+    spellID = PlainNumber(spellID)
+    if not spellID then
+        return false, "that rank is not in your spellbook", nil
+    end
+    if ClearCursor then
+        pcall(ClearCursor)
+    end
     local index, baseID = NS.FindBookIndex(spellID)
     index = index or hintIndex
     baseID = baseID or spellID
     local bank = (NS.Scan and NS.Scan.PLAYER_BANK) or 0
-    if not index and not (C_Spell and C_Spell.PickupSpell) then
-        return false, "that rank is not in your spellbook", nil
-    end
     local tried = false
-    if index and C_SpellBook and C_SpellBook.PickupSpellBookItem then
-        tried = true
-        pcall(C_SpellBook.PickupSpellBookItem, index, bank)
-    end
-    if not CursorHasSpell() and C_Spell and C_Spell.PickupSpell then
+    -- Prefer exact spell-ID pickup so we never grab the wrong book rank.
+    if C_Spell and C_Spell.PickupSpell then
         tried = true
         pcall(C_Spell.PickupSpell, spellID)
+    end
+    if not CursorHasSpell() and PickupSpell then
+        tried = true
+        pcall(PickupSpell, spellID)
+    end
+    if not CursorHasSpell() and index and C_SpellBook and C_SpellBook.PickupSpellBookItem then
+        tried = true
+        pcall(C_SpellBook.PickupSpellBookItem, index, bank)
     end
     if not tried then
         return false, "this client cannot pick spells up from the spellbook", nil
@@ -223,41 +276,73 @@ local function PickupRank(spellID, hintIndex)
     return true, nil, baseID
 end
 
-local function SlotMatches(row, baseID)
-    local ok, rawType, rawID = pcall(GetActionInfo, row.slot)
-    local actionType = ok and PlainString(rawType) or nil
-    local actionID = ok and PlainNumber(rawID) or nil
-    if actionType ~= "spell" or not actionID then
-        return false
+local function PlaceOnSlot(slot)
+    if C_ActionBar and C_ActionBar.PutActionInSlot then
+        pcall(C_ActionBar.PutActionInSlot, slot)
     end
-    return actionID ~= row.currentID and (actionID == row.maxID or actionID == baseID or actionID == row.maxActionID)
+    if PlaceAction then
+        pcall(PlaceAction, slot)
+    end
+    if ClearCursor then
+        pcall(ClearCursor)
+    end
 end
 
-local function ClearPendingUpgradeSnapshots()
-    local list = U.pendingUpgradeList
-    local pool = U.pendingUpgradePool
+local function UpgradeOneSlot(row)
+    local slot = row.slot
+    local current = SlotSpellID(slot)
+    if current and (current == row.maxID or current == row.maxActionID) then
+        return "done"
+    end
+    if current and current ~= row.currentID then
+        -- Bar moved under us; still try to push the highest rank onto this slot.
+        row.currentID = current
+    end
+    local picked, why, baseID = PickupRank(row.maxID, row.maxIndex)
+    if not picked then
+        if why and find(why, "spellbook", 1, true) then
+            return "missing", why, baseID
+        end
+        return "failed", why, baseID
+    end
+    PlaceOnSlot(slot)
+    if SlotIsDesired(slot, row, baseID) then
+        return "done", nil, baseID
+    end
+    -- One immediate retry — Forever can drop the first place after a trainer burst.
+    picked, why, baseID = PickupRank(row.maxID, row.maxIndex)
+    if picked then
+        PlaceOnSlot(slot)
+        if SlotIsDesired(slot, row, baseID) then
+            return "done", nil, baseID
+        end
+    end
+    return "unchanged", why, baseID
+end
+
+local function ReleaseSnapList(list, pool)
     for i = 1, #list do
         pool[#pool + 1] = list[i]
         list[i] = nil
     end
+end
+
+local function ClearPendingUpgradeSnapshots()
+    ReleaseSnapList(U.pendingUpgradeList, U.pendingUpgradePool)
     NS.pendingUpgrade = nil
 end
 
-local function SnapshotUpgradeList(list)
-    if list == U.pendingUpgradeList then
-        NS.pendingUpgrade = U.pendingUpgradeList
-        return U.pendingUpgradeList
-    end
-    ClearPendingUpgradeSnapshots()
+local function CopyRowsToSnapList(list, dest, pool)
+    ReleaseSnapList(dest, pool)
     if not list then
-        return U.pendingUpgradeList
+        return dest
     end
     for i = 1, #list do
         local row = list[i]
         if row and row.maxID and row.slot then
-            local snap = U.pendingUpgradePool[#U.pendingUpgradePool]
+            local snap = pool[#pool]
             if snap then
-                U.pendingUpgradePool[#U.pendingUpgradePool] = nil
+                pool[#pool] = nil
             else
                 snap = {}
             end
@@ -267,11 +352,59 @@ local function SnapshotUpgradeList(list)
             snap.maxIndex = row.maxIndex
             snap.maxActionID = row.maxActionID
             snap.name = row.name
-            U.pendingUpgradeList[#U.pendingUpgradeList + 1] = snap
+            dest[#dest + 1] = snap
         end
     end
+    return dest
+end
+
+local function SnapshotUpgradeList(list)
+    if list == U.pendingUpgradeList then
+        NS.pendingUpgrade = U.pendingUpgradeList
+        return U.pendingUpgradeList
+    end
+    CopyRowsToSnapList(list, U.pendingUpgradeList, U.pendingUpgradePool)
     NS.pendingUpgrade = U.pendingUpgradeList
     return U.pendingUpgradeList
+end
+
+-- While a run is in progress, stash extra clicks here so we never wipe the active work list.
+local function QueueNextUpgrade(list)
+    if not list or #list == 0 then
+        return
+    end
+    if list == U.pendingUpgradeList or list == U.nextUpgradeList then
+        return
+    end
+    local dest = U.nextUpgradeList
+    local pool = U.nextUpgradePool
+    for i = 1, #list do
+        local row = list[i]
+        if row and row.maxID and row.slot then
+            local exists = false
+            for j = 1, #dest do
+                if dest[j].slot == row.slot then
+                    exists = true
+                    break
+                end
+            end
+            if not exists then
+                local snap = pool[#pool]
+                if snap then
+                    pool[#pool] = nil
+                else
+                    snap = {}
+                end
+                snap.slot = row.slot
+                snap.currentID = row.currentID
+                snap.maxID = row.maxID
+                snap.maxIndex = row.maxIndex
+                snap.maxActionID = row.maxActionID
+                snap.name = row.name
+                dest[#dest + 1] = snap
+            end
+        end
+    end
 end
 
 function NS.UpgradeRows(list)
@@ -283,6 +416,10 @@ function NS.UpgradeRows(list)
         NS.Print("No placements are selected.")
         return
     end
+    if U.upgrading then
+        QueueNextUpgrade(list)
+        return
+    end
     if InFight() then
         SnapshotUpgradeList(list)
         NS.pendingScan = true
@@ -290,7 +427,6 @@ function NS.UpgradeRows(list)
         DeferCombat("xsu-upgrade", function()
             local queued = NS.pendingUpgrade
             if queued and #queued > 0 then
-                NS.pendingUpgrade = nil
                 NS.UpgradeRows(queued)
             end
         end)
@@ -302,88 +438,54 @@ function NS.UpgradeRows(list)
         end)
         return
     end
-    if U.upgrading then
+
+    -- Always copy targets first so ScanBars row recycling cannot corrupt this run.
+    local work = SnapshotUpgradeList(list)
+    if not work or #work == 0 then
+        ClearPendingUpgradeSnapshots()
+        NS.Print("No placements are selected.")
         return
     end
+
     U.upgrading = true
-    local consumingPending = (list == U.pendingUpgradeList)
-    if consumingPending then
-        NS.pendingUpgrade = nil
-    else
-        ClearPendingUpgradeSnapshots()
-    end
-    local attemptedBuf = U.attemptedBuf
-    local attemptPool = U.attemptPool
-    for i = 1, #attemptedBuf do
-        attemptedBuf[i] = nil
-    end
-    local changed, missing, failed = 0, 0, 0
+    NS.pendingUpgrade = nil
+    local upgraded, missing, failed, unchanged = 0, 0, 0, 0
     local missingWhy, failedWhy
-    for i = 1, #list do
-        local row = list[i]
+    for i = 1, #work do
+        local row = work[i]
         if row and row.maxID and row.slot then
-            local ok, rawType, rawID = pcall(GetActionInfo, row.slot)
-            local actionType = ok and PlainString(rawType) or nil
-            local actionID = ok and PlainNumber(rawID) or nil
-            if actionType ~= "spell" or actionID ~= row.currentID then
-                changed = changed + 1
+            local status, why = UpgradeOneSlot(row)
+            if status == "done" then
+                upgraded = upgraded + 1
+            elseif status == "missing" then
+                missing = missing + 1
+                missingWhy = missingWhy or why
+            elseif status == "failed" then
+                failed = failed + 1
+                failedWhy = failedWhy or why
             else
-                if ClearCursor then
-                    pcall(ClearCursor)
-                end
-                local picked, why, baseID = PickupRank(row.maxID, row.maxIndex)
-                if picked then
-                    pcall(PlaceAction, row.slot)
-                    local attempt = attemptPool[#attemptPool]
-                    if attempt then
-                        attemptPool[#attemptPool] = nil
-                    else
-                        attempt = {}
-                    end
-                    attempt.slot = row.slot
-                    attempt.currentID = row.currentID
-                    attempt.maxID = row.maxID
-                    attempt.maxActionID = row.maxActionID
-                    attempt._upgradeBaseID = baseID
-                    attemptedBuf[#attemptedBuf + 1] = attempt
-                elseif why and find(why, "spellbook", 1, true) then
-                    missing = missing + 1
-                    missingWhy = missingWhy or why
-                else
-                    failed = failed + 1
-                    failedWhy = failedWhy or why
-                end
-                if ClearCursor then
-                    pcall(ClearCursor)
-                end
+                unchanged = unchanged + 1
             end
         end
     end
     if ClearCursor then
         pcall(ClearCursor)
     end
+
     local function finish()
-        U.upgrading = false
-        local upgraded, unchanged = 0, 0
-        for n = 1, #attemptedBuf do
-            local attempt = attemptedBuf[n]
-            if SlotMatches(attempt, attempt._upgradeBaseID) then
-                upgraded = upgraded + 1
-            else
-                unchanged = unchanged + 1
+        ClearPendingUpgradeSnapshots()
+        local followUp = U.nextUpgradeList
+        local followUpCopy = nil
+        if #followUp > 0 then
+            followUpCopy = {}
+            for i = 1, #followUp do
+                followUpCopy[i] = followUp[i]
+                followUp[i] = nil
             end
-            attempt._upgradeBaseID = nil
-            attemptPool[#attemptPool + 1] = attempt
-            attemptedBuf[n] = nil
         end
-        if consumingPending then
-            ClearPendingUpgradeSnapshots()
-        end
+        U.upgrading = false
         if upgraded > 0 then
             NS.Print("Updated " .. upgraded .. (upgraded == 1 and " placement." or " placements."))
-        end
-        if changed > 0 then
-            NS.Print(changed .. " placement(s) changed since the last scan. Rescan and try again.")
         end
         if missing > 0 then
             NS.Print(missing .. " placement(s) skipped: " .. (missingWhy or "rank missing from the spellbook") .. ".")
@@ -394,14 +496,33 @@ function NS.UpgradeRows(list)
         if unchanged > 0 then
             NS.Print(unchanged .. " placement(s) were not confirmed. Drag the rank from your spellbook if the client blocked it.")
         end
+        NS.highestDirty = true
+        NS.barsDirty = true
+        NS.pendingScan = false
         if InFight() then
             NS.pendingScan = true
+            DeferCombat("xsu-pending-scan", function()
+                if NS.pendingScan then
+                    NS.pendingScan = false
+                    NS.QueueScan(0.05, true)
+                end
+            end)
         else
             NS.ScanBars(false)
         end
+        if followUpCopy and #followUpCopy > 0 and not InFight() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.05, function()
+                    NS.UpgradeRows(followUpCopy)
+                end)
+            else
+                NS.UpgradeRows(followUpCopy)
+            end
+        end
     end
+    -- Short settle so ACTIONBAR_SLOT_CHANGED from PlaceAction lands before the rescan.
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.2, finish)
+        C_Timer.After(0.05, finish)
     else
         finish()
     end
@@ -848,9 +969,12 @@ function NS.SyncEvents()
     local enabled = not db or db.enabled ~= false
     if enabled ~= U.barEventsActive then
         U.barEventsActive = enabled
+        local useCoreSpells = NS.spellCache and U.spellWatch and true or false
         if enabled then
-            SafeRegister(events, "SPELLS_CHANGED")
-            SafeRegister(events, "LEARNED_SPELL_IN_TAB")
+            if not useCoreSpells then
+                SafeRegister(events, "SPELLS_CHANGED")
+                SafeRegister(events, "LEARNED_SPELL_IN_TAB")
+            end
             SafeRegister(events, "TRAINER_CLOSED")
             SafeRegister(events, "ACTIONBAR_SLOT_CHANGED")
             SafeRegister(events, "ACTIONBAR_PAGE_CHANGED")
@@ -931,7 +1055,8 @@ events:SetScript("OnEvent", function(_, event, arg1, ...)
         NS.QueueScan(0.35, shouldAutoOpen or NS.IsPageVisible())
         if shouldAutoOpen and C_Timer and C_Timer.After then
             C_Timer.After(0.6, function()
-                if NS.rows and #NS.rows > 0 and NS.ShowWindow then
+                if not InFight() and NS.db and NS.db.enabled ~= false and NS.db.openAfterTrainer
+                    and NS.rows and #NS.rows > 0 and NS.ShowWindow then
                     NS.ShowWindow("upgrades")
                 end
             end)

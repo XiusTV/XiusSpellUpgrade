@@ -92,8 +92,7 @@ local function BuildSettingsTab(_, api)
         return Flag("whisperGroup")
     end, function(value)
         SetFlag("whisperGroup", value)
-    end, "Whispers a party or raid member when they cast a rank their level can already replace. Off until you enable it. One spell per person every 20 minutes, with at least a minute between different reminders to that person.")
-    api:AddNote("Group whispers only send when the client confirms a higher rank for that class and level. /xspell ignore <spellID> skips one rank. /xspell allow <spellID> puts it back.")
+    end, "Whispers party/raid members about outdated ranks. /xspell ignore <spellID> skips one; /xspell allow puts it back.")
 
     api:AddButtonGroup({
         {

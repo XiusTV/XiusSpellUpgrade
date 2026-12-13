@@ -134,6 +134,7 @@ local function TrackRow(api, row, height, searchText)
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", api.parent, "TOPLEFT", 0, api.y)
     row:SetPoint("RIGHT", api.parent, "RIGHT", 0, 0)
+    row:Show()
     api.y = api.y - height
     return row
 end
@@ -357,8 +358,9 @@ local function EnsureKeptHolder(index, parent)
 end
 
 function NS.BuildUpgradesTab(_, api)
+    NS._buildingTab = true
     if NS.barsDirty or NS.highestDirty then
-        NS.ScanBars(true)
+        NS.ScanBars(true, true)
     end
     for i = 1, #upgradeHolders do
         upgradeHolders[i]:Hide()
@@ -415,6 +417,7 @@ function NS.BuildUpgradesTab(_, api)
             "Train new ranks at a class trainer or click Rescan after changing your action bars."
         )
         TrackRow(api, upgradesEmpty, 92, "Your action bars match your spellbook.")
+        NS._buildingTab = false
         return
     end
 
@@ -436,6 +439,7 @@ function NS.BuildUpgradesTab(_, api)
         local searchBlob = (data.name or "") .. " " .. (data.currentRank or "") .. " " .. (data.maxRank or "") .. " " .. (data.placement or "") .. " " .. (data.binding or "") .. " " .. tostring(data.currentID or "") .. " " .. tostring(data.maxID or "")
         TrackRow(api, holder, ROW_H, searchBlob)
     end
+    NS._buildingTab = false
 end
 
 function NS.BuildKeptTab(_, api)
@@ -494,7 +498,7 @@ function NS.BuildKeptTab(_, api)
 end
 
 function NS.RefreshWindow()
-    if InCombatLockdown and InCombatLockdown() then
+    if NS._buildingTab or (InCombatLockdown and InCombatLockdown()) then
         return
     end
     local Lib = SettingsLib()
@@ -510,9 +514,15 @@ end
 function NS.ShowWindow(subTab)
     if InCombatLockdown and InCombatLockdown() then
         NS.Print("Spell Ranks opens after combat.")
+        local gate = NS.combat
+        if gate and gate.Defer then
+            gate:Defer("xsu-show-window", function()
+                NS.ShowWindow(subTab)
+            end)
+        end
         return
     end
-    NS.ScanBars(true)
+    NS.ScanBars(true, true)
     local Lib = SettingsLib()
     if Lib and Lib.OpenModule then
         Lib:OpenModule("SpellRanks", subTab or "upgrades")
@@ -522,6 +532,15 @@ end
 function NS.ToggleWindow(subTab)
     if InCombatLockdown and InCombatLockdown() then
         NS.Print("Spell Ranks opens after combat.")
+        local gate = NS.combat
+        if gate and gate.Defer then
+            gate:Defer("xsu-toggle-window", function()
+                NS.ToggleWindow(subTab)
+            end)
+        elseif NS.ShowWindow then
+            -- Fall back to the same defer path ShowWindow uses.
+            NS.ShowWindow(subTab)
+        end
         return
     end
     local Lib = SettingsLib()

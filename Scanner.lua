@@ -109,14 +109,6 @@ S.BAR_GROUPS = S.BAR_GROUPS or {
     { prefix = "MultiBar6Button", label = "Bar 6", buttons = {}, slotLabels = {} },
     { prefix = "MultiBar7Button", label = "Bar 7", buttons = {}, slotLabels = {} },
     { prefix = "BonusActionButton", label = "Stance / Form Bar", buttons = {}, slotLabels = {} },
-    { prefix = "DominosActionButton", label = "Dominos", buttons = {}, slotLabels = {}, count = 120 },
-    { prefix = "BT4Button", label = "Bartender", buttons = {}, slotLabels = {}, count = 120 },
-    { prefix = "ElvUI_Bar1Button", label = "ElvUI Bar 1", buttons = {}, slotLabels = {} },
-    { prefix = "ElvUI_Bar2Button", label = "ElvUI Bar 2", buttons = {}, slotLabels = {} },
-    { prefix = "ElvUI_Bar3Button", label = "ElvUI Bar 3", buttons = {}, slotLabels = {} },
-    { prefix = "ElvUI_Bar4Button", label = "ElvUI Bar 4", buttons = {}, slotLabels = {} },
-    { prefix = "ElvUI_Bar5Button", label = "ElvUI Bar 5", buttons = {}, slotLabels = {} },
-    { prefix = "ElvUI_Bar6Button", label = "ElvUI Bar 6", buttons = {}, slotLabels = {} },
 }
 do
     local groups = S.BAR_GROUPS
@@ -221,6 +213,19 @@ function NS.SpellInfo(spellID)
             rank = PlainString(subtext)
         end
     end
+    if (not rank or rank == "") and GetSpellSubtext then
+        local ok, subtext = pcall(GetSpellSubtext, spellID)
+        if ok then
+            rank = PlainString(subtext)
+        end
+    end
+    if (not name or not icon) and GetSpellInfo then
+        local ok, nm, _, ic = pcall(GetSpellInfo, spellID)
+        if ok then
+            name = name or PlainString(nm)
+            icon = icon or TextureOk(ic)
+        end
+    end
     if C_Spell and C_Spell.GetSpellTexture and not icon then
         local ok, a, b, c = pcall(C_Spell.GetSpellTexture, spellID)
         if ok then
@@ -270,6 +275,13 @@ function NS.LearnedLevel(spellID)
     end
     if C_Spell and C_Spell.GetSpellLevelLearned then
         local ok, level = pcall(C_Spell.GetSpellLevelLearned, spellID)
+        level = ok and PlainNumber(level) or nil
+        if level and level > 0 then
+            S.levelCache[spellID] = level
+            return level
+        end
+    elseif GetSpellLevelLearned then
+        local ok, level = pcall(GetSpellLevelLearned, spellID)
         level = ok and PlainNumber(level) or nil
         if level and level > 0 then
             S.levelCache[spellID] = level
@@ -449,6 +461,35 @@ local function ReleaseCandidate(candidate)
     end
 end
 
+local function IsGenuineUpgrade(actionID, currentRankNum, best)
+    if not best or not best.spellID or actionID == best.spellID or actionID == best.actionID then
+        return false
+    end
+    -- Forever can confirm the bar spell is already the player's top learned rank.
+    if C_ActionBar and C_ActionBar.IsHighestSpellRank then
+        local okHighest, isHighest = pcall(C_ActionBar.IsHighestSpellRank, actionID)
+        if okHighest and not IsSecret(isHighest) and isHighest then
+            return false
+        end
+    end
+    local bestRankNum = best.rankNum or RankNumber(best.rank)
+    if currentRankNum and bestRankNum then
+        return bestRankNum > currentRankNum
+    end
+    local curLevel = NS.LearnedLevel(actionID)
+    local bestLevel = best.level
+    if bestRankNum and not currentRankNum then
+        if bestRankNum > 1 then
+            return true
+        end
+        return (bestLevel and curLevel and bestLevel > curLevel) and true or false
+    end
+    if currentRankNum and not bestRankNum then
+        return false
+    end
+    return (bestLevel and curLevel and bestLevel > curLevel) and true or false
+end
+
 function NS.BuildHighest()
     RefreshProfessionNames()
     local highest = NS.highest or {}
@@ -456,37 +497,65 @@ function NS.BuildHighest()
         ReleaseCandidate(entry)
         highest[name] = nil
     end
-    NS.VisitSpellBook(function(index)
-        local spellID, actionID, name, rank = ReadBookSlot(index)
-        if spellID and name and not NS.IsProfession(name) then
-            local currentNum
-            if not rank or rank == "" then
-                local _, _, spellRank, cachedNum = NS.SpellInfo(spellID)
-                rank = spellRank or ""
-                currentNum = cachedNum
-            else
-                currentNum = RankNumber(rank)
+
+    local function consider(index, spellID, actionID, name, rank)
+        if not spellID or not name or NS.IsProfession(name) then
+            return
+        end
+        local currentNum
+        if not rank or rank == "" then
+            local _, _, spellRank, cachedNum = NS.SpellInfo(spellID)
+            rank = spellRank or ""
+            currentNum = cachedNum
+        else
+            currentNum = RankNumber(rank)
+        end
+        local candidate = AcquireCandidate()
+        candidate.index = index
+        candidate.spellID = spellID
+        candidate.actionID = actionID or spellID
+        candidate.name = name
+        candidate.rank = rank or ""
+        candidate.rankNum = currentNum
+        candidate.level = NS.LearnedLevel(spellID)
+        local previous = highest[name]
+        if IsBetterRank(candidate, previous) then
+            if previous then
+                ReleaseCandidate(previous)
             end
-            local candidate = AcquireCandidate()
-            candidate.index = index
-            candidate.spellID = spellID
-            candidate.actionID = actionID
-            candidate.name = name
-            candidate.rank = rank or ""
-            candidate.rankNum = currentNum
-            candidate.level = NS.LearnedLevel(spellID)
-            local previous = highest[name]
-            if IsBetterRank(candidate, previous) then
-                if previous then
-                    ReleaseCandidate(previous)
+            highest[name] = candidate
+        else
+            ReleaseCandidate(candidate)
+        end
+    end
+
+    -- Prefer XiusCore's shared SpellCache (single debounced spellbook scan) when populated.
+    local usedCache = false
+    local sc = NS.spellCache
+    if sc and type(sc) == "table" and sc.Get then
+        local okSnap, snap = pcall(sc.Get, sc)
+        if okSnap and type(snap) == "table" and type(snap.spells) == "table" and (snap.count or #snap.spells) > 0 then
+            usedCache = true
+            local list = snap.spells
+            local total = snap.count or #list
+            for i = 1, total do
+                local row = list[i]
+                if type(row) == "table" and row.spellID and row.name and not IsPassiveSpellID(row.spellID) then
+                    consider(nil, row.spellID, row.spellID, row.name, row.subName)
                 end
-                highest[name] = candidate
-            else
-                ReleaseCandidate(candidate)
             end
         end
-        return false
-    end)
+    end
+
+    if not usedCache then
+        NS.VisitSpellBook(function(index)
+            local spellID, actionID, name, rank = ReadBookSlot(index)
+            if spellID and name then
+                consider(index, spellID, actionID, name, rank)
+            end
+            return false
+        end)
+    end
     NS.highest = highest
     NS.highestDirty = false
     return highest
@@ -742,7 +811,7 @@ local function SortRows(a, b)
     return (a.name or "") < (b.name or "")
 end
 
-function NS.ScanBars(preserveSelection)
+function NS.ScanBars(preserveSelection, suppressRefresh)
     if not NS.db then
         NS.InitDB()
     end
@@ -777,9 +846,9 @@ function NS.ScanBars(preserveSelection)
         local actionType = ok and PlainString(rawType) or nil
         local actionID = ok and PlainNumber(rawID) or nil
         if actionType == "spell" and actionID then
-            local name, _, rank = NS.SpellInfo(actionID)
+            local name, _, rank, currentRankNum = NS.SpellInfo(actionID)
             local best = name and highest[name] or nil
-            if best and best.spellID and actionID ~= best.spellID and actionID ~= best.actionID
+            if best and IsGenuineUpgrade(actionID, currentRankNum, best)
                 and not (NS.IsProtected and NS.IsProtected(actionID)) and not NS.IsProfession(name) then
                 local maxRank = best.rank
                 if not maxRank or maxRank == "" then
@@ -813,7 +882,7 @@ function NS.ScanBars(preserveSelection)
     sort(rows, SortRows)
     NS.barsDirty = false
     NS.RefreshOverlays()
-    if NS.RefreshWindow then
+    if not suppressRefresh and NS.RefreshWindow then
         NS.RefreshWindow()
     end
     return rows
@@ -822,6 +891,12 @@ end
 function NS.QueueScan(delay, force)
     if not force and NS.db and NS.db.enabled == false then
         NS.ClearOverlays()
+        return
+    end
+    -- Never rescan mid-upgrade: PlaceAction fires ACTIONBAR_SLOT_CHANGED and a
+    -- concurrent ScanBars would recycle the row tables / fight the place loop.
+    if NS.Up and NS.Up.upgrading then
+        NS.pendingScan = true
         return
     end
     NS.scanToken = (NS.scanToken or 0) + 1
@@ -833,6 +908,10 @@ function NS.QueueScan(delay, force)
             return
         end
         NS.scanQueued = false
+        if NS.Up and NS.Up.upgrading then
+            NS.pendingScan = true
+            return
+        end
         if InFight() then
             NS.pendingScan = true
             local gate = NS.combat
