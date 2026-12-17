@@ -11,7 +11,7 @@ Settings and the review window live with **Xius Core**. Open them with `/xspell`
 ## Features
 
 - **Spellbook vs bar audit** — Finds outdated non-passive ranks by rank number, learned level, and spell ID
-- **Action bar support** — Works with Blizzard bars plus Dominos, Bartender, and ElvUI
+- **Action bar support** — Works seamlessly with Blizzard action bars
 - **Gold rank badges** — Compact `R<rank>` (or `!`) badge on buttons holding an older rank
 - **Review workspace** — Searchable Upgrades, Kept Ranks, and Settings tabs
 - **One-click & bulk upgrades** — Upgrade individual slots or selected spells; shows slot placement and keybinds

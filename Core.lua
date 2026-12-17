@@ -929,7 +929,7 @@ function NS.HandleUnitCast(unit, spellID)
     NS.WarnAlly(unit, spellID)
 end
 
--- Never register COMBAT_LOG_EVENT_UNFILTERED on Forever 16001 / Retail.
+-- Never register COMBAT_LOG_EVENT_UNFILTERED on modern / Forever clients.
 local events = CreateFrame("Frame")
 NS.events = events
 
@@ -996,10 +996,21 @@ function NS.SyncEvents()
     local wantRoster = enabled and db and db.whisperGroup and true or false
     if wantRoster ~= U.rosterEventActive then
         U.rosterEventActive = wantRoster
-        if wantRoster then
-            SafeRegister(events, "GROUP_ROSTER_UPDATE")
-        else
-            SafeUnregister(events, "GROUP_ROSTER_UPDATE")
+        local core = _G.XiusCore
+        if wantRoster and not U.rosterBusBound and type(core) == "table" and type(core.RegisterCallback) == "function" then
+            U.rosterBusBound = true
+            core:RegisterCallback("XIUS_ROSTER_UPDATED", NS, function()
+                if U.rosterEventActive then
+                    WatchGroupCasts()
+                end
+            end)
+        end
+        if not U.rosterBusBound then
+            if wantRoster then
+                SafeRegister(events, "GROUP_ROSTER_UPDATE")
+            else
+                SafeUnregister(events, "GROUP_ROSTER_UPDATE")
+            end
         end
     end
     WatchGroupCasts()
@@ -1025,7 +1036,7 @@ end
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 
-events:SetScript("OnEvent", function(_, event, arg1, ...)
+events:SetScript("OnEvent", function(self, event, arg1, ...)
     if event == "ADDON_LOADED" then
         if PlainString(arg1) ~= NS.ADDON then
             return
@@ -1034,6 +1045,7 @@ events:SetScript("OnEvent", function(_, event, arg1, ...)
         EnsureServices()
         NS.SyncEvents()
         NS.Print("Loaded. Open Spell Ranks in Xius Core (/xspell or /xius spell).")
+        self:UnregisterEvent("ADDON_LOADED")
         return
     end
     if event == "GROUP_ROSTER_UPDATE" then
@@ -1046,6 +1058,7 @@ events:SetScript("OnEvent", function(_, event, arg1, ...)
         NS.highestDirty = true
         NS.barsDirty = true
         NS.QueueScan(0.4, true)
+        self:UnregisterEvent("PLAYER_LOGIN")
         return
     end
     if event == "TRAINER_CLOSED" then

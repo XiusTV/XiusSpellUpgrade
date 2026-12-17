@@ -17,7 +17,7 @@ local InCombatLockdown = InCombatLockdown
 
 NS.ADDON = ADDON or "XiusSpellUpgrade"
 NS.TITLE = "Xius Spell Ranks"
-NS.VERSION = "1.1.3"
+NS.VERSION = "1.2.0"
 NS.ICON = "Interface\\Icons\\INV_Misc_Book_09"
 
 local function Secrets()

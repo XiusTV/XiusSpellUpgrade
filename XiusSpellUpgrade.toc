@@ -1,8 +1,8 @@
-﻿## Interface: 11508, 20505, 16001
+## Interface: 120100, 16001
 ## Title: |cffFFD100Xius|r Spell Ranks
 ## Notes: Review and upgrade outdated action-bar spell ranks from Xius Core. Type /xspell
 ## Author: Xius
-## Version: 1.1.4
+## Version: 1.2.0
 ## LoadSavedVariablesFirst: 1
 ## SavedVariablesPerCharacter: XiusSpellUpgradeDB
 ## Dependencies: XiusCore

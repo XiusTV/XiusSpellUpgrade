@@ -194,7 +194,17 @@ function NS.SpellInfo(spellID)
         return cached.name, cached.icon, cached.rank, cached.rankNum
     end
     local name, icon, rank
-    if C_Spell and C_Spell.GetSpellInfo then
+    if NS.spellCache and NS.spellCache.GetSpell then
+        local coreRow = NS.spellCache:GetSpell(spellID)
+        if type(coreRow) == "table" then
+            name = PlainString(coreRow.name)
+            icon = TextureOk(coreRow.iconID)
+            if type(coreRow.subName) == "string" and coreRow.subName ~= "" then
+                rank = PlainString(coreRow.subName)
+            end
+        end
+    end
+    if not name and C_Spell and C_Spell.GetSpellInfo then
         local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
         if ok and not IsSecret(info) and type(info) == "table" then
             name = PlainString(info.name)
@@ -207,7 +217,7 @@ function NS.SpellInfo(spellID)
             name = PlainString(spellName)
         end
     end
-    if C_Spell and C_Spell.GetSpellSubtext then
+    if (not rank or rank == "") and C_Spell and C_Spell.GetSpellSubtext then
         local ok, subtext = pcall(C_Spell.GetSpellSubtext, spellID)
         if ok then
             rank = PlainString(subtext)
@@ -217,13 +227,6 @@ function NS.SpellInfo(spellID)
         local ok, subtext = pcall(GetSpellSubtext, spellID)
         if ok then
             rank = PlainString(subtext)
-        end
-    end
-    if (not name or not icon) and GetSpellInfo then
-        local ok, nm, _, ic = pcall(GetSpellInfo, spellID)
-        if ok then
-            name = name or PlainString(nm)
-            icon = icon or TextureOk(ic)
         end
     end
     if C_Spell and C_Spell.GetSpellTexture and not icon then
@@ -346,7 +349,7 @@ local function ReadBookSlot(index)
     if not ok or IsSecret(info) or not SpellItem(info) then
         return nil
     end
-    if info.isPassive then
+    if not IsSecret(info.isPassive) and info.isPassive then
         return nil
     end
     local spellID = PlainNumber(info.spellID) or PlainNumber(info.actionID)
