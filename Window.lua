@@ -69,6 +69,9 @@ local function PaintCard(row, alt)
     end
     if not row._xiusBackdropApplied then
         row._xiusBackdropApplied = true
+        if _G.XiusCore and _G.XiusCore.GuardBackdrop then
+            _G.XiusCore:GuardBackdrop(row)
+        end
         row:SetBackdrop(BACKDROP_SPEC)
         row:SetBackdropBorderColor(0.45, 0.36, 0.18, 0.85)
     end

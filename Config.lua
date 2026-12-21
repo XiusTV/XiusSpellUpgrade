@@ -17,7 +17,7 @@ local InCombatLockdown = InCombatLockdown
 
 NS.ADDON = ADDON or "XiusSpellUpgrade"
 NS.TITLE = "Xius Spell Ranks"
-NS.VERSION = "1.2.0"
+NS.VERSION = "1.3.0"
 NS.ICON = "Interface\\Icons\\INV_Misc_Book_09"
 
 local function Secrets()
@@ -207,7 +207,6 @@ function NS.InitDB()
     PruneStamps(XiusSpellUpgradeDB.allyChainAt, 1200)
     PruneStamps(XiusSpellUpgradeDB.allyPlayerAt, 60)
     NS.db = XiusSpellUpgradeDB
-    _G.XiusSpellRanks = NS
     return NS.db
 end
 

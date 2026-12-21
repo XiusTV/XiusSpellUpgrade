@@ -2,14 +2,13 @@
 ## Title: |cffFFD100Xius|r Spell Ranks
 ## Notes: Review and upgrade outdated action-bar spell ranks from Xius Core. Type /xspell
 ## Author: Xius
-## Version: 1.2.0
+## Version: 1.3.0
 ## LoadSavedVariablesFirst: 1
 ## SavedVariablesPerCharacter: XiusSpellUpgradeDB
 ## Dependencies: XiusCore
 ## X-Part-Of: XiusCore
 ## Group: XiusCore
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
-## AllowLoadGameType: forever, camelot
 
 Config.lua
 Ranks.lua
