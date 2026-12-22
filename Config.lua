@@ -33,6 +33,7 @@ local function Secrets()
     end
 end
 
+---@secret-guard value is-secret
 function NS.IsSecret(value)
     if value == nil then
         return false

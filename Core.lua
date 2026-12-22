@@ -830,7 +830,7 @@ function NS.WarnAlly(unit, spellID)
         return
     end
     local okSelf, isSelf = pcall(UnitIsUnit, unit, "player")
-    if okSelf and (IsSecret(isSelf) or isSelf) then
+    if okSelf and (not canaccessvalue(isSelf) or isSelf) then
         return
     end
     if UnitIsPlayer then
@@ -882,12 +882,24 @@ function NS.WarnAlly(unit, spellID)
         )
     end
     if InFight() then
-        NS.pendingWhispers[#NS.pendingWhispers + 1] = {
-            target = target,
-            message = message,
-            chainKey = chainKey,
-            guid = guid,
-        }
+        local pending = NS.pendingWhispers
+        local dup = false
+        for i = 1, #pending do
+            local row = pending[i]
+            if row.chainKey == chainKey and row.guid == guid then
+                row.message = message
+                dup = true
+                break
+            end
+        end
+        if not dup and #pending < 32 then
+            pending[#pending + 1] = {
+                target = target,
+                message = message,
+                chainKey = chainKey,
+                guid = guid,
+            }
+        end
         DeferCombat("xsu-whispers", FlushPendingWhispers)
         return
     end
@@ -921,7 +933,7 @@ function NS.HandleUnitCast(unit, spellID)
     end
     if UnitIsUnit then
         local okSelf, isSelf = pcall(UnitIsUnit, unit, "player")
-        if okSelf and not IsSecret(isSelf) and isSelf then
+        if okSelf and canaccessvalue(isSelf) and isSelf then
             NS.WarnSelf(spellID)
             return
         end
